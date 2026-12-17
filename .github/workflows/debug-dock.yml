@@ -1,0 +1,38 @@
+name: Debug Dock Alignment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uitest:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Run dock alignment UI test
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          simulator=$(xcrun simctl list devices available --json | jq -er '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.name | startswith("iPhone")) | .udid] | first // error("No available iPhone simulator")')
+          xcrun simctl bootstatus "$simulator" -b
+          xcodebuild test -project CoboNative.xcodeproj -scheme CoboNative \
+            -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
+            -only-testing:CoboNativeUITests/FeedUITests/testFeedScrollToTopButtonReturnsToFirstPost \
+            -resultBundlePath "$RUNNER_TEMP/tests.xcresult" || {
+              status=$?
+              xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/tests.xcresult" || true
+              exit "$status"
+            }
+      - name: Upload result bundle
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: debug-xcresult-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 3
