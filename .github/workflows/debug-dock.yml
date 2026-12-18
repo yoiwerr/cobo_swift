@@ -1,4 +1,4 @@
-name: Dock regression on Intel
+name: Full test suite on Intel
 on:
   push:
     branches: [ci/verify-dock-intel]
@@ -8,15 +8,15 @@ permissions:
   contents: read
 
 jobs:
-  dock:
+  tests:
     if: github.repository == 'yoiwerr/cobo_swift'
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Verify the dock on iPhone 17 Pro
+      - name: Run all tests on iPhone 17 Pro
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -29,24 +29,23 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcodebuild test -project CoboNative.xcodeproj -scheme CoboNative \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            -only-testing:CoboNativeUITests/FeedUITests/testFeedScrollToTopButtonReturnsToFirstPost \
-            -resultBundlePath "$RUNNER_TEMP/dock.xcresult"
+            -resultBundlePath "$RUNNER_TEMP/full-tests.xcresult"
       - name: Record XCTest diagnostics
         if: always()
         run: |
           set -euo pipefail
-          result="$RUNNER_TEMP/dock.xcresult"
+          result="$RUNNER_TEMP/full-tests.xcresult"
           if [[ -d "$result" ]]; then
             xcrun xcresulttool get test-results summary --path "$result" | tee "$RUNNER_TEMP/summary.json"
             jq -r '"::notice::Executed tests: passed=\(.passedTests), failed=\(.failedTests), skipped=\(.skippedTests)", (.testFailures[]? | "::error::" + .failureText)' "$RUNNER_TEMP/summary.json"
-            jq -e '.passedTests == 1 and .failedTests == 0' "$RUNNER_TEMP/summary.json"
+            jq -e '.passedTests > 0 and .failedTests == 0' "$RUNNER_TEMP/summary.json"
           fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
-          name: dock-xcresult-${{ github.run_attempt }}
+          name: xctest-full-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/dock.xcresult
+            ${{ runner.temp }}/full-tests.xcresult
             ${{ runner.temp }}/summary.json
           if-no-files-found: warn
           retention-days: 3
