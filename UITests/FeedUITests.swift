@@ -283,7 +283,7 @@ final class FeedUITests: XCTestCase {
 
     @MainActor private func checkVideoPosters(_ fixture: VideoFixture) {
         let app = fixtureApp(video: fixture)
-        func checkPreview() {
+        func checkPreview(_ screen: String) {
             let preview = app.buttons["播放视频"].firstMatch
             XCTAssertTrue(preview.waitForExistence(timeout: 5)); XCTAssertEqual(preview.value as? String, "城市散步")
             let posterVisible = NSPredicate { _, _ in
@@ -297,10 +297,16 @@ final class FeedUITests: XCTestCase {
                 return Int(pixel[1]) - Int(pixel[0]) > 70 && Int(pixel[2]) - Int(pixel[0]) > 50
             }
             let loaded = XCTNSPredicateExpectation(predicate: posterVisible, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 8), .completed, "播放按钮没有渲染样本封面")
+            let result = XCTWaiter.wait(for: [loaded], timeout: 8)
+            if result != .completed {
+                let screenshot = XCTAttachment(screenshot: app.screenshot())
+                screenshot.name = "\(screen)封面检查失败"
+                add(screenshot)
+            }
+            XCTAssertEqual(result, .completed, "\(screen)播放按钮没有渲染样本封面")
         }
-        checkPreview(); app.buttons["open-post-1000"].tap()
-        XCTAssertTrue(app.navigationBars["微博正文"].waitForExistence(timeout: 5)); checkPreview()
+        checkPreview("信息流"); app.buttons["open-post-1000"].tap()
+        XCTAssertTrue(app.navigationBars["微博正文"].waitForExistence(timeout: 5)); checkPreview("详情页")
     }
 
     @MainActor func testQuotedVideoIsNotReplacedByTheRepostingUsersPhoto() {

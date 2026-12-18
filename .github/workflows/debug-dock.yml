@@ -1,7 +1,7 @@
-name: Full iOS test suite
+name: Feed poster regression
 on:
   push:
-    branches: [ci/verify-dock-intel]
+    branches: [ci/verify-feed-poster]
   workflow_dispatch:
 
 permissions:
@@ -11,23 +11,14 @@ jobs:
   tests:
     name: ${{ matrix.suite }}
     if: github.repository == 'yoiwerr/cobo_swift'
-    runs-on: macos-26
-    timeout-minutes: 45
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - suite: unit
-            only: CoboNativeTests
-          - suite: dock
-            only: CoboNativeUITests/DockUITests
-          - suite: feed
-            skip: |
-              CoboNativeTests
-              CoboNativeUITests/DockUITests
-              CoboNativeUITests/FeedUITests/testFeedScrollPerformance
-          - suite: scroll-performance
-            only: CoboNativeUITests/FeedUITests/testFeedScrollPerformance
+          - suite: poster
+            only: CoboNativeUITests/FeedUITests/testFeedDisplaysPosterOnlyAvailableFromDetail
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -64,6 +55,13 @@ jobs:
           xcrun xcresulttool get test-results summary --path "$result" | tee "$RUNNER_TEMP/summary.json"
           jq -r '"::notice::Executed tests: passed=\(.passedTests), failed=\(.failedTests), skipped=\(.skippedTests)", (.testFailures[]? | "::error::" + .failureText)' "$RUNNER_TEMP/summary.json"
           jq -e '.passedTests > 0 and .failedTests == 0' "$RUNNER_TEMP/summary.json"
+      - name: Export failure attachments
+        if: failure()
+        run: |
+          result="$RUNNER_TEMP/tests.xcresult"
+          if [[ -d "$result" ]]; then
+            xcrun xcresulttool export attachments --only-failures --path "$result" --output-path "$RUNNER_TEMP/failure-attachments"
+          fi
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
@@ -71,5 +69,6 @@ jobs:
           path: |
             ${{ runner.temp }}/tests.xcresult
             ${{ runner.temp }}/summary.json
+            ${{ runner.temp }}/failure-attachments
           if-no-files-found: warn
           retention-days: 3
