@@ -432,6 +432,7 @@ private struct VideoPreviewCard: View {
     @Environment(\.displayScale) private var scale
     @State private var poster: UIImage?
     @State private var refreshed: VideoMedia?
+    @State private var posterTask: Task<Void, Never>?
     @State private var playing: Clip?
     @State private var opening = false
     @State private var error: String?
@@ -449,7 +450,13 @@ private struct VideoPreviewCard: View {
                     .overlay { if opening { ProgressView().tint(.white) } else { Image(systemName: "play.fill").font(.title3).frame(width: 46, height: 46).background(.black.opacity(0.55), in: Circle()) } }
                     .foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(opening).accessibilityLabel("播放视频").accessibilityValue(media.title ?? refreshed?.title ?? "")
-        .task(id: media) { await loadPoster() }
+        .onAppear {
+            guard poster == nil, posterTask == nil else { return }
+            posterTask = Task {
+                await loadPoster()
+                posterTask = nil
+            }
+        }
         .sheet(item: $playing) { MovieScreen(url: $0.id) }
         .alert("无法播放视频", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("知道了") {} } message: { Text(error ?? "") }
     }
