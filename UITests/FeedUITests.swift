@@ -287,10 +287,13 @@ final class FeedUITests: XCTestCase {
             let preview = app.buttons["播放视频"].firstMatch
             XCTAssertTrue(preview.waitForExistence(timeout: 5)); XCTAssertEqual(preview.value as? String, "城市散步")
             let posterVisible = NSPredicate { _, _ in
-                guard preview.isHittable, preview.frame.width > 100, preview.frame.height > 60, let image = preview.screenshot().image.cgImage,
+                guard preview.isHittable, preview.frame.width > 100, preview.frame.height > 60, let image = preview.screenshot().image.cgImage else { return false }
+                let probe = CGRect(x: image.width / 10, y: image.height / 10,
+                                   width: max(1, image.width / 12), height: max(1, image.height / 12))
+                guard let uncoveredPoster = image.cropping(to: probe),
                       let bitmap = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
                       let pixel = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return false }
-                bitmap.interpolationQuality = .high; bitmap.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                bitmap.interpolationQuality = .high; bitmap.draw(uncoveredPoster, in: CGRect(x: 0, y: 0, width: 1, height: 1))
                 return Int(pixel[1]) - Int(pixel[0]) > 70 && Int(pixel[2]) - Int(pixel[0]) > 50
             }
             let loaded = XCTNSPredicateExpectation(predicate: posterVisible, object: nil)
