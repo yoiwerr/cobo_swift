@@ -1,4 +1,4 @@
-name: Full test suite on Intel
+name: Full iOS test suite
 on:
   push:
     branches: [ci/verify-dock-intel]
@@ -9,16 +9,36 @@ permissions:
 
 jobs:
   tests:
+    name: ${{ matrix.suite }}
     if: github.repository == 'yoiwerr/cobo_swift'
-    runs-on: macos-26-intel
-    timeout-minutes: 60
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: unit
+            only: CoboNativeTests
+          - suite: dock
+            only: CoboNativeUITests/DockUITests
+          - suite: feed
+            skip: |
+              CoboNativeTests
+              CoboNativeUITests/DockUITests
+              CoboNativeUITests/FeedUITests/testFeedScrollPerformance
+          - suite: scroll-performance
+            only: CoboNativeUITests/FeedUITests/testFeedScrollPerformance
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Run all tests on iPhone 17 Pro
+      - name: Run tests on iPhone 17 Pro
+        env:
+          ONLY_TESTING: ${{ matrix.only }}
+          SKIP_TESTING: ${{ matrix.skip }}
         run: |
           set -euo pipefail
+          uname -m
           xcodebuild -version
           device=$(xcrun simctl list devices available -j | jq -er '
             [.devices | to_entries[] | select(.key | contains(".iOS-26-"))
@@ -27,25 +47,29 @@ jobs:
             | sort_by(.os | contains("iOS-26-4")) | last
             | .id // error("No iPhone 17 Pro with iOS 26")')
           xcrun simctl bootstatus "$device" -b
+          args=()
+          if [[ -n "$ONLY_TESTING" ]]; then args+=("-only-testing:$ONLY_TESTING"); fi
+          while IFS= read -r test; do
+            if [[ -n "$test" ]]; then args+=("-skip-testing:$test"); fi
+          done <<< "$SKIP_TESTING"
           xcodebuild test -project CoboNative.xcodeproj -scheme CoboNative \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            -resultBundlePath "$RUNNER_TEMP/full-tests.xcresult"
+            -resultBundlePath "$RUNNER_TEMP/tests.xcresult" "${args[@]}"
       - name: Record XCTest diagnostics
         if: always()
         run: |
           set -euo pipefail
-          result="$RUNNER_TEMP/full-tests.xcresult"
-          if [[ -d "$result" ]]; then
-            xcrun xcresulttool get test-results summary --path "$result" | tee "$RUNNER_TEMP/summary.json"
-            jq -r '"::notice::Executed tests: passed=\(.passedTests), failed=\(.failedTests), skipped=\(.skippedTests)", (.testFailures[]? | "::error::" + .failureText)' "$RUNNER_TEMP/summary.json"
-            jq -e '.passedTests > 0 and .failedTests == 0' "$RUNNER_TEMP/summary.json"
-          fi
+          result="$RUNNER_TEMP/tests.xcresult"
+          [[ -d "$result" ]] || { echo '::error::XCTest did not produce a result bundle'; exit 1; }
+          xcrun xcresulttool get test-results summary --path "$result" | tee "$RUNNER_TEMP/summary.json"
+          jq -r '"::notice::Executed tests: passed=\(.passedTests), failed=\(.failedTests), skipped=\(.skippedTests)", (.testFailures[]? | "::error::" + .failureText)' "$RUNNER_TEMP/summary.json"
+          jq -e '.passedTests > 0 and .failedTests == 0' "$RUNNER_TEMP/summary.json"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
-          name: xctest-full-${{ github.run_attempt }}
+          name: xctest-${{ matrix.suite }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/full-tests.xcresult
+            ${{ runner.temp }}/tests.xcresult
             ${{ runner.temp }}/summary.json
           if-no-files-found: warn
           retention-days: 3
