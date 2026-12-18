@@ -269,44 +269,59 @@ final class FeedUITests: XCTestCase {
         tile.tap(); XCTAssertTrue(count.waitForExistence(timeout: 4)); middle.tap(); XCTAssertTrue(count.waitForNonExistence(timeout: 4))
     }
 
-    @MainActor func testVideoPosterRendersInFeedAndDetailWithoutPlayback() {
-        checkVideoPosters(.original)
+    @MainActor func testVideoPosterRendersInFeedAndDetailWithoutPlayback() async throws {
+        try await checkVideoPosters(.original)
     }
 
-    @MainActor func testFeedDisplaysPosterOnlyAvailableFromDetail() {
-        checkVideoPosters(.detailOnlyPoster)
+    @MainActor func testFeedDisplaysPosterOnlyAvailableFromDetail() async throws {
+        try await checkVideoPosters(.detailOnlyPoster)
     }
 
-    @MainActor func testFeedRecoversFromUnreadablePoster() {
-        checkVideoPosters(.brokenPoster)
+    @MainActor func testFeedRecoversFromUnreadablePoster() async throws {
+        try await checkVideoPosters(.brokenPoster)
     }
 
-    @MainActor private func checkVideoPosters(_ fixture: VideoFixture) {
+    @MainActor private func checkVideoPosters(_ fixture: VideoFixture) async throws {
         let app = fixtureApp(video: fixture)
-        func checkPreview(_ screen: String) {
+        func checkPreview(_ screen: String) async throws {
             let preview = app.buttons["播放视频"].firstMatch
-            XCTAssertTrue(preview.waitForExistence(timeout: 5)); XCTAssertEqual(preview.value as? String, "城市散步")
-            let posterVisible = NSPredicate { _, _ in
-                guard preview.isHittable, preview.frame.width > 100, preview.frame.height > 60, let image = preview.screenshot().image.cgImage else { return false }
-                let probe = CGRect(x: image.width / 10, y: image.height / 10,
-                                   width: max(1, image.width / 12), height: max(1, image.height / 12))
+            guard preview.waitForExistence(timeout: 5) else { return XCTFail("\(screen)未找到播放按钮") }
+            XCTAssertEqual(preview.value as? String, "城市散步")
+            let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(8))
+            var sample = "未取得封面区域"
+            func posterVisible(in screenshot: XCUIScreenshot, appFrame: CGRect, button: CGRect) -> Bool {
+                guard appFrame.width > 0, appFrame.height > 0, button.width > 100, button.height > 60,
+                      let image = screenshot.image.cgImage else { return false }
+                // Sample inside the cover, away from the play icon and title gradient.
+                let scaleX = CGFloat(image.width) / appFrame.width, scaleY = CGFloat(image.height) / appFrame.height
+                let probe = CGRect(x: (button.minX - appFrame.minX + button.width * 0.18) * scaleX,
+                                   y: (button.minY - appFrame.minY + button.height * 0.19) * scaleY,
+                                   width: button.width * 0.08 * scaleX, height: button.height * 0.08 * scaleY).integral
+                guard CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(probe) else { return false }
                 guard let uncoveredPoster = image.cropping(to: probe),
-                      let bitmap = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+                      let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+                      let bitmap = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: colorSpace,
+                                             bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
                       let pixel = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return false }
                 bitmap.interpolationQuality = .high; bitmap.draw(uncoveredPoster, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-                return Int(pixel[1]) - Int(pixel[0]) > 70 && Int(pixel[2]) - Int(pixel[0]) > 50
+                let (red, green, blue) = (Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
+                sample = "RGB \(red), \(green), \(blue)"
+                return green - red > 70 && blue - red > 50
             }
-            let loaded = XCTNSPredicateExpectation(predicate: posterVisible, object: nil)
-            let result = XCTWaiter.wait(for: [loaded], timeout: 8)
-            if result != .completed {
-                let screenshot = XCTAttachment(screenshot: app.screenshot())
-                screenshot.name = "\(screen)封面检查失败"
-                add(screenshot)
-            }
-            XCTAssertEqual(result, .completed, "\(screen)播放按钮没有渲染样本封面")
+            repeat {
+                let appFrame = app.frame, button = preview.frame, screenshot = app.screenshot()
+                if posterVisible(in: screenshot, appFrame: appFrame, button: button) { return }
+                if clock.now >= deadline {
+                    let attachment = XCTAttachment(screenshot: screenshot)
+                    attachment.name = "\(screen)封面检查失败"
+                    add(attachment)
+                    return XCTFail("\(screen)播放按钮没有渲染样本封面（\(sample)）")
+                }
+                try await Task.sleep(for: .milliseconds(300))
+            } while true
         }
-        checkPreview("信息流"); app.buttons["open-post-1000"].tap()
-        XCTAssertTrue(app.navigationBars["微博正文"].waitForExistence(timeout: 5)); checkPreview("详情页")
+        try await checkPreview("信息流"); app.buttons["open-post-1000"].tap()
+        XCTAssertTrue(app.navigationBars["微博正文"].waitForExistence(timeout: 5)); try await checkPreview("详情页")
     }
 
     @MainActor func testQuotedVideoIsNotReplacedByTheRepostingUsersPhoto() {
